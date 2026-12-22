@@ -1,0 +1,29 @@
+# Cargo build artifacts
+/target
+
+# Note: Cargo.lock is intentionally tracked because this crate includes a CLI binary.
+
+# Compiled C / debug artifacts (in case vendor/adpcm is compiled manually)
+*.o
+*.a
+*.so
+*.dylib
+*.dll
+*.exe
+
+# Local audio test files (don't commit accidental WAV outputs)
+*.wav
+
+# rustfmt backup files
+**/*.rs.bk
+
+# Editor / IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS metadata
+.DS_Store
+Thumbs.db

@@ -1,0 +1,11 @@
+[package]
+name = "adpcm-rs"
+version = "0.1.0"
+edition = "2021"
+description = "Learning port of IMA/DVI ADPCM from C to Rust"
+
+[dependencies]
+hound = "3.5.1"
+
+[build-dependencies]
+cc = "1.15.0"
