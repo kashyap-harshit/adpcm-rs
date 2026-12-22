@@ -11,8 +11,9 @@
 *.dll
 *.exe
 
-# Local audio test files (don't commit accidental WAV outputs)
+# Local audio test files (don't commit accidental WAV/ADPCM outputs)
 *.wav
+*.adpcm
 
 # rustfmt backup files
 **/*.rs.bk

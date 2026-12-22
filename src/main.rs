@@ -2,34 +2,92 @@
 
 use std::env;
 use std::error::Error;
+use std::fs;
 
 use adpcm_rs::{decode, encode, AdpcmState};
-use hound::{SampleFormat, WavReader, WavWriter};
+use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = env::args().collect();
-    let (input_path, output_path) = match args.as_slice() {
-        [_, input, output] => (input, output),
-        _ => {
-            return Err(format!(
-                "Usage: {} <input.wav> <output.wav>",
-                args.first().map_or("adpcm-rs", String::as_str)
-            )
-            .into());
-        }
-    };
+    let args_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let program = args_refs.first().copied().unwrap_or("adpcm-rs");
 
-    let mut reader = WavReader::open(input_path)?;
-    let spec = reader.spec();
-    if spec.channels != 1 || spec.bits_per_sample != 16 || spec.sample_format != SampleFormat::Int {
-        return Err(format!(
-            "Expected 16-bit signed mono PCM WAV, got {} ch, {}-bit {:?}",
-            spec.channels, spec.bits_per_sample, spec.sample_format
-        )
-        .into());
+    match args_refs.as_slice() {
+        [_, "encode", input, output] => encode_file(input, output),
+        [_, "decode", input, output, sample_rate] => decode_file(input, output, sample_rate),
+        [_, "encode" | "decode", ..] => Err(usage(program).into()),
+        [_, input, output] => round_trip(input, output),
+        _ => Err(usage(program).into()),
+    }
+}
+
+fn usage(program: &str) -> String {
+    format!(
+        "Usage:\n\
+         \x20 {program} <input.wav> <output.wav>                 (encode + decode round-trip)\n\
+         \x20 {program} encode <input.wav> <output.adpcm>        (encode WAV to raw ADPCM)\n\
+         \x20 {program} decode <input.adpcm> <output.wav> <rate> (decode raw ADPCM to WAV)"
+    )
+}
+
+fn encode_file(input_path: &str, output_path: &str) -> Result<(), Box<dyn Error>> {
+    let (samples, spec) = read_mono_i16_wav(input_path)?;
+    let mut state = AdpcmState::default();
+    let encoded = encode(&samples, &mut state);
+    fs::write(output_path, &encoded)?;
+
+    let pcm_bytes = samples.len() * 2;
+    println!(
+        "Encoded {} samples ({} bytes PCM -> {} bytes ADPCM) at {} Hz -> {}",
+        samples.len(),
+        pcm_bytes,
+        encoded.len(),
+        spec.sample_rate,
+        output_path
+    );
+    Ok(())
+}
+
+fn decode_file(
+    input_path: &str,
+    output_path: &str,
+    sample_rate_str: &str,
+) -> Result<(), Box<dyn Error>> {
+    let sample_rate: u32 = sample_rate_str
+        .parse()
+        .map_err(|_| format!("Invalid sample rate: {sample_rate_str}"))?;
+    if sample_rate == 0 {
+        return Err("Sample rate must be greater than 0".into());
     }
 
-    let samples: Vec<i16> = reader.samples::<i16>().collect::<Result<_, _>>()?;
+    let encoded = fs::read(input_path)?;
+    let sample_count = encoded
+        .len()
+        .checked_mul(2)
+        .ok_or("Input file is too large")?;
+    let mut state = AdpcmState::default();
+    let decoded = decode(&encoded, sample_count, &mut state);
+
+    let spec = WavSpec {
+        channels: 1,
+        sample_rate,
+        bits_per_sample: 16,
+        sample_format: SampleFormat::Int,
+    };
+    write_wav(output_path, spec, &decoded)?;
+
+    println!(
+        "Decoded {} bytes ADPCM -> {} samples at {} Hz -> {}",
+        encoded.len(),
+        decoded.len(),
+        sample_rate,
+        output_path
+    );
+    Ok(())
+}
+
+fn round_trip(input_path: &str, output_path: &str) -> Result<(), Box<dyn Error>> {
+    let (samples, spec) = read_mono_i16_wav(input_path)?;
 
     let mut enc_state = AdpcmState::default();
     let encoded = encode(&samples, &mut enc_state);
@@ -37,11 +95,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut dec_state = AdpcmState::default();
     let decoded = decode(&encoded, samples.len(), &mut dec_state);
 
-    let mut writer = WavWriter::create(output_path, spec)?;
-    for &sample in &decoded {
-        writer.write_sample(sample)?;
-    }
-    writer.finalize()?;
+    write_wav(output_path, spec, &decoded)?;
 
     println!(
         "Processed {} samples ({} bytes encoded) -> {}",
@@ -60,6 +114,30 @@ fn main() -> Result<(), Box<dyn Error>> {
         None => println!("SNR: N/A (empty input or length mismatch)"),
     }
 
+    Ok(())
+}
+
+fn read_mono_i16_wav(path: &str) -> Result<(Vec<i16>, WavSpec), Box<dyn Error>> {
+    let mut reader = WavReader::open(path)?;
+    let spec = reader.spec();
+    if spec.channels != 1 || spec.bits_per_sample != 16 || spec.sample_format != SampleFormat::Int {
+        return Err(format!(
+            "Expected 16-bit signed mono PCM WAV, got {} ch, {}-bit {:?}",
+            spec.channels, spec.bits_per_sample, spec.sample_format
+        )
+        .into());
+    }
+
+    let samples: Vec<i16> = reader.samples::<i16>().collect::<Result<_, _>>()?;
+    Ok((samples, spec))
+}
+
+fn write_wav(path: &str, spec: WavSpec, samples: &[i16]) -> Result<(), Box<dyn Error>> {
+    let mut writer = WavWriter::create(path, spec)?;
+    for &sample in samples {
+        writer.write_sample(sample)?;
+    }
+    writer.finalize()?;
     Ok(())
 }
 
